@@ -1,5 +1,5 @@
 /* سايبر أكاديمي — Service Worker for offline app-shell support. */
-const VERSION = 'v6';
+const VERSION = 'v12';
 const CORE_CACHE = `cyber-academy-core-${VERSION}`;
 const RUNTIME_CACHE = `cyber-academy-runtime-${VERSION}`;
 const CACHE_PREFIX = 'cyber-academy-';
@@ -27,6 +27,7 @@ const CORE_ASSETS = [
   './js/library.js',
   './js/memories.js',
   './js/nav.js',
+  './js/password-gate.js',
   './js/pdf-runtime.js',
   './js/pdf-viewer.js',
   './js/pwa.js',

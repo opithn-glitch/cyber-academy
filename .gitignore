@@ -10,8 +10,9 @@ Thumbs.db
 *.pem
 *.key
 
-# Local-only AI configuration (contains a private key; never commit or deploy)
-js/local-config.js
+# Local-only AI configuration (contains private keys; never commit or deploy)
+# The wildcard also covers local backups such as local-config.js.bak.
+js/local-config.js*
 
 # Package tooling (the site itself has no build step)
 node_modules/
