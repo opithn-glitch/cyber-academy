@@ -1,5 +1,5 @@
 /* سايبر أكاديمي — Service Worker for offline app-shell support. */
-const VERSION = 'v5';
+const VERSION = 'v6';
 const CORE_CACHE = `cyber-academy-core-${VERSION}`;
 const RUNTIME_CACHE = `cyber-academy-runtime-${VERSION}`;
 const CACHE_PREFIX = 'cyber-academy-';
