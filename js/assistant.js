@@ -10,7 +10,7 @@ import {
   copyText, relTime, truncate, sleep
 } from './utils.js';
 import { openModal, confirmDialog } from './ui.js';
-import { hasApiKey, currentModel, sendChat, demoReply, geminiErrorMessage } from './gemini.js';
+import { hasApiKey, sendChat, demoReply, geminiErrorMessage } from './gemini.js';
 
 let activeConversationId = null;
 let draft = '';
@@ -100,8 +100,8 @@ export function renderAssistant(view) {
             </div>
             <div class="assistant-connection">
               <span class="connection-pill ${hasApiKey() ? 'online' : 'demo'}">
-                ${icon(hasApiKey() ? 'i-sparkles' : 'i-key')}
-                <span ${hasApiKey() ? 'dir="ltr"' : ''}>${escapeHtml(hasApiKey() ? currentModel() : t('assistant.demoBadge'))}</span>
+                ${icon(hasApiKey() ? 'i-check' : 'i-key')}
+                <span>${escapeHtml(hasApiKey() ? t('assistant.connectedBadge') : t('assistant.demoBadge'))}</span>
               </span>
             </div>
           </div>
