@@ -1169,6 +1169,7 @@ select.field-input { cursor: pointer; }
 .chat-send .ui-icon { width: 19px; height: 19px; }
 .chat-send.is-stop { color: #ffdede; background: rgba(255,107,107,.18); border: 1px solid rgba(255,107,107,.22); box-shadow: none; }
 .composer-note { max-width: 900px; margin: 6px auto 0; display: flex; align-items: center; gap: 5px; color: var(--muted-2); font-size: .62rem; }
+.composer-note[hidden] { display: none; }
 .composer-note .ui-icon { width: 12px; height: 12px; }
 
 /* ================================= Videos ================================ */
