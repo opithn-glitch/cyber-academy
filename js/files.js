@@ -190,16 +190,6 @@ export function openFileActions(item) {
     icon: 'i-info',
     onClick: () => openFileInfo(item)
   });
-  if (item.source !== 'local') {
-    actions.push({
-      label: t('file.openNew'),
-      icon: 'i-external',
-      onClick: () => {
-        const url = item.htmlUrl || item.downloadUrl || fileRawUrl(item);
-        if (url) window.open(url, '_blank', 'noopener,noreferrer');
-      }
-    });
-  }
   openActionSheet({
     title: item.name,
     subtitle: `${labelForKind(kind)}${item.size ? ` · ${formatBytes(item.size)}` : ''}`,
@@ -258,7 +248,7 @@ export function openFileInfo(item) {
   const info = kindInfo(kind);
   const isRisky = kind === 'apk' || kind === 'exe' || kind === 'archive';
   const warning = kind === 'apk' ? t('file.apkWarning') : kind === 'exe' ? t('file.exeWarning') : '';
-  const source = item.source === 'local' ? t('file.local') : t('file.github');
+  const source = item.source === 'local' ? t('file.local') : t('analysis.sourceGitHub');
   const hashId = `hash-${Math.random().toString(36).slice(2, 8)}`;
   const body = `
     <div class="file-info-hero">
@@ -272,7 +262,6 @@ export function openFileInfo(item) {
     <div class="info-grid">
       <div class="info-cell"><span>${escapeHtml(t('file.type'))}</span><strong>${escapeHtml(labelForKind(kind))}</strong></div>
       <div class="info-cell"><span>${escapeHtml(t('file.size'))}</span><strong>${escapeHtml(formatBytes(item.size || 0) || t('common.unknown'))}</strong></div>
-      <div class="info-cell wide"><span>${escapeHtml(t('file.path'))}</span><strong dir="ltr">${escapeHtml(item.path || item.name || '')}</strong></div>
       <div class="info-cell"><span>${escapeHtml(t('file.source'))}</span><strong>${escapeHtml(source)}</strong></div>
     </div>
     <div class="hash-panel">

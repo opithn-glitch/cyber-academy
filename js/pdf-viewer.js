@@ -2,7 +2,7 @@
 import { t } from './i18n.js';
 import { state, saveSettings, loadAnnotations, saveAnnotations } from './store.js';
 import { PDF_COLORS, PDF_TEXT_SIZES, PDF_STROKE_WIDTHS } from './data.js';
-import { fetchFileBytes, repoLabel } from './github.js';
+import { fetchFileBytes } from './github.js';
 import { ensurePdfRuntime, pdfDocumentOptions } from './pdf-runtime.js';
 import {
   icon, escapeHtml, escapeAttr, showToast, sha256Hex, baseName, sanitizeFileName,
@@ -44,14 +44,13 @@ export async function openPdfViewer(options = {}) {
   }
 
   const itemName = item.name || baseName(item.path || '') || t('pdf.filenameFallback');
-  const sourceText = item.source === 'local' ? t('file.local') : (() => {
-    try { return repoLabel().label; } catch { return t('file.github'); }
-  })();
+  const sourceText = item.source === 'local' ? t('file.local') : t('analysis.sourceGitHub');
   const root = document.createElement('div');
   root.className = 'pdf-screen';
   root.innerHTML = `
+    <div class="pdf-shell">
     <header class="pdf-topbar">
-      <button class="icon-btn pdf-close" type="button" aria-label="${escapeAttr(t('pdf.close'))}" title="${escapeAttr(t('pdf.close'))}">${icon('i-arrow-left', 'rtl-flip')}</button>
+      <button class="pdf-back pdf-close" type="button" aria-label="${escapeAttr(t('common.back'))}" title="${escapeAttr(t('common.back'))}">${icon('i-arrow-left', 'rtl-flip')}<span>${escapeHtml(t('common.back'))}</span></button>
       <div class="pdf-heading">
         <strong class="pdf-title"></strong>
         <span class="pdf-subtitle"><span class="pdf-source"></span><span class="pdf-dot">•</span><span class="pdf-auto-label">${escapeHtml(t('pdf.autoSaved'))}</span></span>
@@ -118,7 +117,8 @@ export async function openPdfViewer(options = {}) {
       <button class="pdf-page-next" type="button" aria-label="${escapeAttr(t('pdf.nextPage'))}">${icon('i-chevron-right', 'rtl-flip')}</button>
       <span class="pdf-footer-note">${escapeHtml(t('pdf.hint'))}</span>
       <span class="pdf-save-status" aria-live="polite"><span class="pdf-save-dot"></span><span class="pdf-save-text">${escapeHtml(t('pdf.autoSaved'))}</span></span>
-    </footer>`;
+    </footer>
+    </div>`;
 
   const refs = {
     title: root.querySelector('.pdf-title'),

@@ -1,6 +1,6 @@
 /* معرض ذكريات الطلاب من مجلد Student memories. */
 import { t } from './i18n.js';
-import { fetchContents, repoIsConfigured, GithubError, fileRawUrl, repoWebUrl } from './github.js';
+import { fetchContents, repoIsConfigured, GithubError, fileRawUrl } from './github.js';
 import { icon, escapeHtml, escapeAttr, showToast, fileKind, baseName } from './utils.js';
 import { openImageViewer } from './ui.js';
 import { openSettings } from './settings.js';
@@ -34,7 +34,6 @@ export function renderMemories(view) {
           <p class="page-subtitle">${escapeHtml(t('memories.subtitle'))}</p>
         </div>
         <div class="page-actions">
-          <button class="icon-btn memories-github" type="button" aria-label="${escapeAttr(t('lectures.viewOnGithub'))}" title="${escapeAttr(t('lectures.viewOnGithub'))}">${icon('i-github')}</button>
           <button class="btn btn-secondary memories-refresh" type="button">${icon('i-refresh')}<span>${escapeHtml(t('memories.refresh'))}</span></button>
         </div>
       </header>
@@ -49,7 +48,6 @@ export function renderMemories(view) {
   const gallery = view.querySelector('.memories-gallery');
   const refreshBtn = view.querySelector('.memories-refresh');
   const notice = view.querySelector('.memories-notice');
-  const githubBtn = view.querySelector('.memories-github');
 
   function setNotice(kind, text) {
     notice.className = `memories-notice ${kind || 'hidden'}`;
@@ -167,13 +165,6 @@ export function renderMemories(view) {
   }
 
   refreshBtn.addEventListener('click', () => load({ force: true }));
-  githubBtn.addEventListener('click', () => {
-    if (!repoIsConfigured()) {
-      openSettings();
-      return;
-    }
-    window.open(repoWebUrl('Student memories'), '_blank', 'noopener,noreferrer');
-  });
 
   load();
 }

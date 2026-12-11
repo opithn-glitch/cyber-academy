@@ -1,20 +1,23 @@
-/* مكتبة المحاضرات والأدوات: تصفح GitHub، البحث، وفتح الملفات. */
+/* مكتبة المحاضرات والأدوات: محاضرات مرتبة حسب المواد، بحث، وفتح الملفات. */
 import { t } from './i18n.js';
 import {
-  fetchContents, searchAll, repoIsConfigured, repoLabel, repoWebUrl, GithubError
+  fetchContents, fetchTree, searchAll, repoIsConfigured, GithubError
 } from './github.js';
 import {
   icon, escapeHtml, escapeAttr, showToast, formatBytes, fileKind, kindInfo,
-  labelForKind, normalizePath, joinPath, parentPath, baseName, debounce, truncate
+  labelForKind, normalizePath, joinPath, parentPath, debounce
 } from './utils.js';
 import { openItem, openFileActions, openLocalFilePicker, handleLocalFile } from './files.js';
 import { navigate } from './nav.js';
 import { openSettings } from './settings.js';
+import { SUBJECTS } from './data.js';
 
 const ROOTS = {
-  lectures: { base: '', titleKey: 'lectures.title', subKey: 'lectures.subtitle', rootKey: 'lectures.rootLectures' },
-  tools: { base: 'Tools', titleKey: 'nav.tools', subKey: 'home.workspaceToolsSub', rootKey: 'lectures.rootTools' }
+  lectures: { base: '', titleKey: 'lectures.title', subKey: 'lectures.subtitle' },
+  tools: { base: 'Tools', titleKey: 'nav.tools', subKey: 'home.workspaceToolsSub' }
 };
+
+const NON_LECTURE_ROOTS = new Set(['Tools', 'Student memories', 'password']);
 
 function errorKey(error) {
   const code = error instanceof GithubError ? error.code : 'bad_response';
@@ -34,30 +37,80 @@ function repoIsOffline(error) {
   return error?.code === 'offline';
 }
 
+function subjectForPath(path) {
+  const first = normalizePath(path).split('/')[0];
+  return SUBJECTS.find((subject) => subject.folder === first) || null;
+}
+
+function isLectureFile(item) {
+  if (!item || item.type === 'dir' || item.type === 'tree') return false;
+  const clean = normalizePath(item.path || '');
+  if (!clean) return false;
+  const parts = clean.split('/');
+  const first = parts[0];
+  if (!first || NON_LECTURE_ROOTS.has(first)) return false;
+  if (parts.some((part) => part.startsWith('.'))) return false;
+  return true;
+}
+
+function sortFiles(a, b) {
+  return String(a.path || a.name || '').localeCompare(String(b.path || b.name || ''), undefined, {
+    numeric: true,
+    sensitivity: 'base'
+  });
+}
+
+function buildLectureGroups(entries) {
+  const groups = new Map(SUBJECTS.map((subject) => [subject.folder, { subject, files: [] }]));
+  const other = { subject: null, files: [] };
+  entries.filter(isLectureFile).forEach((item) => {
+    const subject = subjectForPath(item.path);
+    const group = subject ? groups.get(subject.folder) : other;
+    if (group) group.files.push(item);
+  });
+  const ordered = SUBJECTS.map((subject) => groups.get(subject.folder)).filter((group) => group.files.length);
+  if (other.files.length) ordered.push(other);
+  ordered.forEach((group) => group.files.sort(sortFiles));
+  return ordered;
+}
+
 export function renderLibrary(view, options = {}) {
   const root = options.root === 'tools' ? 'tools' : 'lectures';
   const meta = ROOTS[root];
   view.dataset.route = root;
   const route = root;
-  let base = meta.base;
+  const base = meta.base;
+
   let path = normalizePath(options.path || base);
   if (root === 'tools') {
     path = path && path !== 'Tools' && !path.startsWith('Tools/') ? joinPath('Tools', path) : path;
     if (!path) path = 'Tools';
   }
+
+  const requestedSubject = root === 'lectures'
+    ? normalizePath(options.subject || options.path || '')
+    : '';
+  const selectedSubject = root === 'lectures'
+    ? SUBJECTS.find((subject) => (
+      requestedSubject === subject.folder || requestedSubject.startsWith(`${subject.folder}/`)
+    )) || null
+    : null;
+  const selectedPrefix = selectedSubject ? normalizePath(requestedSubject || selectedSubject.folder) : '';
+
+  let lectureGroups = [];
   let folderItems = [];
   let searchEntries = null;
   let mode = 'folder';
   let query = '';
-  let loading = false;
   let offline = false;
-  let cached = false;
   let error = null;
   let repoSetup = false;
   let dragDepth = 0;
 
-  const pageTitle = t(meta.titleKey);
-  const pageSubtitle = t(meta.subKey);
+  const pageTitle = selectedSubject ? t(selectedSubject.nameKey) : t(meta.titleKey);
+  const pageSubtitle = selectedSubject ? t('lectures.subjectSubtitle') : t(meta.subKey);
+  const canGoBack = Boolean(selectedSubject) || (root === 'tools' && path !== base);
+  const searchPlaceholder = root === 'lectures' ? t('lectures.searchLectures') : t('lectures.searchPlaceholder');
 
   view.innerHTML = `
     <section class="screen library-screen">
@@ -68,6 +121,7 @@ export function renderLibrary(view, options = {}) {
           <p class="page-subtitle">${escapeHtml(pageSubtitle)}</p>
         </div>
         <div class="page-actions">
+          ${canGoBack ? `<button class="btn btn-secondary library-back" type="button">${icon('i-arrow-left', 'rtl-flip')}<span>${escapeHtml(selectedSubject ? t('lectures.allLectures') : t('common.back'))}</span></button>` : ''}
           <button class="btn btn-secondary library-open-local" type="button">${icon('i-upload')}<span>${escapeHtml(t('lectures.openLocalShort'))}</span></button>
           <button class="icon-btn library-refresh" type="button" aria-label="${escapeAttr(t('common.refresh'))}" title="${escapeAttr(t('common.refresh'))}">${icon('i-refresh')}</button>
         </div>
@@ -76,17 +130,12 @@ export function renderLibrary(view, options = {}) {
       <div class="library-toolbar">
         <div class="search-box">
           ${icon('i-search', 'search-box-icon')}
-          <input class="search-input library-search" type="search" placeholder="${escapeAttr(t('lectures.searchPlaceholder'))}" autocomplete="off" spellcheck="false">
+          <input class="search-input library-search" type="search" placeholder="${escapeAttr(searchPlaceholder)}" autocomplete="off" spellcheck="false">
           <button class="search-clear hidden" type="button" aria-label="${escapeAttr(t('common.clear'))}">${icon('i-x')}</button>
           <button class="btn btn-secondary btn-sm library-search-all" type="button">${icon('i-search')}<span>${escapeHtml(t('lectures.searchAllShort'))}</span></button>
         </div>
-        <button class="repo-pill" type="button" title="${escapeAttr(t('lectures.viewOnGithub'))}">
-          ${icon('i-github')}
-          <span dir="ltr"></span>
-        </button>
       </div>
 
-      <nav class="breadcrumbs" aria-label="${escapeAttr(t('lectures.pathLabel'))}"></nav>
       <div class="library-notice hidden"></div>
       <div class="search-mode-bar hidden"></div>
       <div class="library-list" aria-live="polite"></div>
@@ -100,55 +149,16 @@ export function renderLibrary(view, options = {}) {
     </section>`;
 
   const listEl = view.querySelector('.library-list');
-  const breadcrumbsEl = view.querySelector('.breadcrumbs');
   const noticeEl = view.querySelector('.library-notice');
   const searchInput = view.querySelector('.library-search');
   const searchClear = view.querySelector('.search-clear');
   const searchAllBtn = view.querySelector('.library-search-all');
   const refreshBtn = view.querySelector('.library-refresh');
   const openLocalBtn = view.querySelector('.library-open-local');
-  const repoPill = view.querySelector('.repo-pill');
+  const backBtn = view.querySelector('.library-back');
   const searchModeBar = view.querySelector('.search-mode-bar');
 
-  function currentRepoLabel() {
-    const label = repoLabel();
-    return label.label || `${label.owner}/${label.repo}`;
-  }
-
-  function setRepoPill() {
-    const label = currentRepoLabel();
-    repoPill.querySelector('span').textContent = label;
-    repoPill.classList.toggle('hidden', !repoIsConfigured());
-  }
-
-  function renderBreadcrumbs() {
-    const parts = [];
-    parts.push(`<button class="crumb" type="button" data-crumb="${escapeAttr(base)}">${icon(root === 'tools' ? 'i-tools' : 'i-book')}<span>${escapeHtml(t(meta.rootKey))}</span></button>`);
-    let relative = path;
-    if (root === 'tools') relative = path === 'Tools' ? '' : path.startsWith('Tools/') ? path.slice(6) : path;
-    if (root === 'lectures' && relative === base) relative = '';
-    let accumulated = base;
-    if (relative) {
-      relative.split('/').filter(Boolean).forEach((segment, index, arr) => {
-        accumulated = joinPath(accumulated, segment);
-        const isLast = index === arr.length - 1;
-        parts.push(`${icon('i-chevron-left', 'crumb-sep')}<button class="crumb ${isLast ? 'current' : ''}" type="button" data-crumb="${escapeAttr(accumulated)}" ${isLast ? 'aria-current="page"' : ''}><span>${escapeHtml(segment)}</span></button>`);
-      });
-    }
-    breadcrumbsEl.innerHTML = parts.join('');
-    breadcrumbsEl.querySelectorAll('[data-crumb]').forEach((button) => {
-      button.addEventListener('click', () => {
-        const next = normalizePath(button.dataset.crumb || base);
-        searchInput.value = '';
-        query = '';
-        mode = 'folder';
-        searchEntries = null;
-        navigate(route, next && next !== base ? { path: next } : {});
-      });
-    });
-  }
-
-  function setNotice(kind, text, actionLabel = '', action = null) {
+  function setNotice(kind, text) {
     noticeEl.className = `library-notice ${kind || 'hidden'}`;
     if (!text) {
       noticeEl.innerHTML = '';
@@ -156,14 +166,6 @@ export function renderLibrary(view, options = {}) {
       return;
     }
     noticeEl.innerHTML = `${icon(kind === 'offline' ? 'i-cloud-off' : kind === 'error' ? 'i-alert' : 'i-info')}<span>${escapeHtml(text)}</span>`;
-    if (actionLabel && action) {
-      const button = document.createElement('button');
-      button.className = 'btn btn-secondary btn-sm';
-      button.type = 'button';
-      button.textContent = actionLabel;
-      button.addEventListener('click', action);
-      noticeEl.appendChild(button);
-    }
   }
 
   function renderLoading() {
@@ -181,7 +183,7 @@ export function renderLibrary(view, options = {}) {
     repoSetup = true;
     listEl.innerHTML = `
       <div class="empty-state setup-state">
-        <span class="empty-icon">${icon('i-github')}</span>
+        <span class="empty-icon">${icon('i-book')}</span>
         <h2>${escapeHtml(t('lectures.repoSetupTitle'))}</h2>
         <p>${escapeHtml(t('lectures.repoSetupMessage'))}</p>
         <div class="empty-actions">
@@ -222,7 +224,7 @@ export function renderLibrary(view, options = {}) {
     return pieces.join(' · ');
   }
 
-  function rowHtml(item, { search = false } = {}) {
+  function rowHtml(item, { search = false, showSubject = false } = {}) {
     const isDir = item.type === 'dir' || item.type === 'tree';
     if (isDir) {
       return `
@@ -237,18 +239,20 @@ export function renderLibrary(view, options = {}) {
     }
     const kind = fileKind(item.name || item.path || '');
     const info = kindInfo(kind);
+    const subject = showSubject ? subjectForPath(item.path) : null;
+    const tag = search && subject ? `<span class="row-tag">${escapeHtml(t(subject.nameKey))}</span>` : '';
     return `
       <div class="library-row is-file" data-path="${escapeAttr(item.path)}" data-file="1" role="button" tabindex="0">
         <span class="row-icon tone-${escapeAttr(info.tone)}">${icon(info.icon)}</span>
         <span class="row-copy">
           <strong>${escapeHtml(item.name)}</strong>
-          <small>${escapeHtml(fileMeta(item))}${search && item.path ? ` <span class="row-path" dir="ltr">${escapeHtml(item.path)}</span>` : ''}</small>
+          <small>${escapeHtml(fileMeta(item))}${tag}</small>
         </span>
         <button class="icon-btn row-more" type="button" data-more="${escapeAttr(item.path)}" aria-label="${escapeAttr(t('file.actions'))}" title="${escapeAttr(t('common.more'))}">${icon('i-more')}</button>
       </div>`;
   }
 
-  function bindRows(container, items, { search = false } = {}) {
+  function bindRows(container, items) {
     container.querySelectorAll('.library-row').forEach((row) => {
       const item = items.find((x) => x.path === row.dataset.path);
       if (!item) return;
@@ -286,12 +290,62 @@ export function renderLibrary(view, options = {}) {
     const message = kind === 'search' ? t('lectures.emptySearchMessage') : t('lectures.emptyMessage');
     listEl.innerHTML = `
       <div class="empty-state">
-        <span class="empty-icon">${icon(kind === 'search' ? 'i-search' : 'i-folder')}</span>
+        <span class="empty-icon">${icon(kind === 'search' ? 'i-search' : 'i-book')}</span>
         <h2>${escapeHtml(title)}</h2>
         <p>${escapeHtml(message)}</p>
         ${kind === 'search' ? `<div class="empty-actions"><button class="btn btn-primary search-all-empty" type="button">${icon('i-search')}<span>${escapeHtml(t('lectures.searchAllShort'))}</span></button></div>` : ''}
       </div>`;
     listEl.querySelector('.search-all-empty')?.addEventListener('click', runSearchAll);
+  }
+
+  function inLectureScope(item) {
+    if (!selectedSubject) return true;
+    const clean = normalizePath(item.path);
+    return clean === selectedPrefix || clean.startsWith(`${selectedPrefix}/`);
+  }
+
+  function renderLectureSections() {
+    const q = query.trim().toLowerCase();
+    let groups = lectureGroups.filter((group) => !selectedSubject || group.subject?.folder === selectedSubject.folder);
+    if (selectedSubject) {
+      groups = groups
+        .map((group) => ({ ...group, files: group.files.filter(inLectureScope) }))
+        .filter((group) => group.files.length);
+    }
+    if (q) {
+      groups = groups
+        .map((group) => ({
+          ...group,
+          files: group.files.filter((item) => (
+            item.name.toLowerCase().includes(q) || item.path.toLowerCase().includes(q)
+          ))
+        }))
+        .filter((group) => group.files.length);
+    }
+    if (!groups.length) {
+      renderEmpty(q ? 'search' : 'empty');
+      return;
+    }
+    const allFiles = [];
+    listEl.innerHTML = `<div class="lecture-sections">${groups.map((group) => {
+      const subject = group.subject;
+      const name = subject ? t(subject.nameKey) : t('lectures.otherLectures');
+      const iconName = subject?.icon || 'i-book';
+      const color = subject?.color || 'var(--primary)';
+      allFiles.push(...group.files);
+      return `
+        <section class="lecture-section">
+          <div class="lecture-section-head" style="--subject:${escapeAttr(color)}">
+            <span class="lecture-section-icon">${icon(iconName)}</span>
+            <span class="lecture-section-copy">
+              <strong>${escapeHtml(name)}</strong>
+              <small>${escapeHtml(t('lectures.lectureCount', { count: group.files.length }))}</small>
+            </span>
+          </div>
+          <div class="library-rows">${group.files.map((item) => rowHtml(item)).join('')}</div>
+        </section>`;
+    }).join('')}</div>`;
+    bindRows(listEl, allFiles);
   }
 
   function renderList() {
@@ -331,11 +385,15 @@ export function renderLibrary(view, options = {}) {
         });
         return;
       }
-      listEl.innerHTML = `<div class="library-rows">${results.map((item) => rowHtml(item, { search: true })).join('')}</div>`;
-      bindRows(listEl, results, { search: true });
+      listEl.innerHTML = `<div class="library-rows">${results.map((item) => rowHtml(item, { search: true, showSubject: root === 'lectures' })).join('')}</div>`;
+      bindRows(listEl, results);
       return;
     }
     searchModeBar.classList.add('hidden');
+    if (root === 'lectures') {
+      renderLectureSections();
+      return;
+    }
     const q = query.trim().toLowerCase();
     const visible = q ? folderItems.filter((item) => item.name.toLowerCase().includes(q) || item.path.toLowerCase().includes(q)) : folderItems;
     if (!visible.length) {
@@ -356,22 +414,24 @@ export function renderLibrary(view, options = {}) {
       repoSetup = true;
       setNotice('', '');
       renderSetup();
-      setRepoPill();
       return;
     }
     repoSetup = false;
-    loading = true;
     error = null;
-    setRepoPill();
-    renderBreadcrumbs();
     renderLoading();
     refreshBtn.classList.add('is-spinning');
     refreshBtn.disabled = true;
     try {
-      const result = await fetchContents(path, { force });
-      folderItems = result.items;
-      offline = Boolean(result.offline || result.stale);
-      cached = Boolean(result.cached);
+      if (root === 'lectures') {
+        const result = await fetchTree({ force });
+        lectureGroups = buildLectureGroups(result.entries || []);
+        folderItems = lectureGroups.flatMap((group) => group.files);
+        offline = Boolean(result.offline || result.stale);
+      } else {
+        const result = await fetchContents(path, { force });
+        folderItems = result.items;
+        offline = Boolean(result.offline || result.stale);
+      }
       if (offline) setNotice('offline', t('lectures.offlineCache'));
       else setNotice('', '');
       if (force) showToast(t('lectures.refreshSuccess'), 'success');
@@ -379,19 +439,19 @@ export function renderLibrary(view, options = {}) {
     } catch (err) {
       error = err;
       folderItems = [];
+      lectureGroups = [];
       repoSetup = err?.code === 'not_configured';
       if (repoSetup) renderSetup();
       else renderError(err);
       if (force) showToast(t('toasts.githubError'), 'error');
     } finally {
-      loading = false;
       refreshBtn.classList.remove('is-spinning');
       refreshBtn.disabled = false;
     }
   }
 
   async function runSearchAll() {
-    let searchQuery = searchInput.value.trim();
+    const searchQuery = searchInput.value.trim();
     if (!searchQuery) {
       searchInput.focus();
       showToast(t('lectures.searchPlaceholder'), 'info');
@@ -408,7 +468,9 @@ export function renderLibrary(view, options = {}) {
     try {
       const result = await searchAll(query);
       if (mode !== 'search' || query !== searchQuery) return;
-      searchEntries = result.entries || [];
+      searchEntries = root === 'lectures'
+        ? (result.entries || []).filter((entry) => isLectureFile(entry) && inLectureScope(entry))
+        : (result.entries || []);
       if (result.offline) setNotice('offline', t('lectures.offlineCache'));
       renderList();
     } catch (err) {
@@ -461,12 +523,13 @@ export function renderLibrary(view, options = {}) {
   searchAllBtn.addEventListener('click', runSearchAll);
   refreshBtn.addEventListener('click', () => load({ force: true }));
   openLocalBtn.addEventListener('click', openLocal);
-  repoPill.addEventListener('click', () => {
-    if (!repoIsConfigured()) {
-      openSettings();
+  backBtn?.addEventListener('click', () => {
+    if (selectedSubject) {
+      navigate('lectures');
       return;
     }
-    window.open(repoWebUrl(root === 'tools' ? 'Tools' : ''), '_blank', 'noopener,noreferrer');
+    const parent = parentPath(path);
+    navigate('tools', parent && parent !== base ? { path: parent } : {});
   });
 
   view.addEventListener('dragenter', (event) => {
@@ -497,7 +560,5 @@ export function renderLibrary(view, options = {}) {
     await handleLocalFile(event.dataTransfer.files[0]);
   });
 
-  renderBreadcrumbs();
-  setRepoPill();
   load();
 }

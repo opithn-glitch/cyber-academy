@@ -1,15 +1,13 @@
 /* الشاشة الرئيسية. */
 import { t } from './i18n.js';
-import { SUBJECTS, REPO_DEFAULTS } from './data.js';
-import { state } from './store.js';
+import { SUBJECTS } from './data.js';
 import { icon, escapeHtml, escapeAttr } from './utils.js';
 import { navigate } from './nav.js';
 
 export function renderHome(view) {
   view.dataset.route = 'home';
-  const repo = `${state.settings.repoOwner || REPO_DEFAULTS.owner}/${state.settings.repoName || REPO_DEFAULTS.repo}`;
   const subjects = SUBJECTS.map((subject, index) => `
-    <button class="subject-card" type="button" data-path="${escapeAttr(subject.folder)}" style="--subject:${subject.color};--delay:${index * 40}ms">
+    <button class="subject-card" type="button" data-subject="${escapeAttr(subject.folder)}" style="--subject:${subject.color};--delay:${index * 40}ms">
       <span class="subject-icon">${icon(subject.icon)}</span>
       <span class="subject-copy">
         <strong>${escapeHtml(t(subject.nameKey))}</strong>
@@ -25,7 +23,6 @@ export function renderHome(view) {
           <span class="eyebrow">${escapeHtml(t('home.hello'))}</span>
           <h1 class="page-title">${escapeHtml(t('home.subtitle'))}</h1>
         </div>
-        <span class="source-pill" title="${escapeAttr(repo)}">${icon('i-github')}<span dir="ltr">${escapeHtml(repo)}</span></span>
       </div>
 
       <section class="hero-card">
@@ -110,7 +107,7 @@ export function renderHome(view) {
   view.querySelectorAll('[data-go]').forEach((button) => {
     button.addEventListener('click', () => navigate(button.dataset.go));
   });
-  view.querySelectorAll('[data-path]').forEach((button) => {
-    button.addEventListener('click', () => navigate('lectures', { path: button.dataset.path }));
+  view.querySelectorAll('[data-subject]').forEach((button) => {
+    button.addEventListener('click', () => navigate('lectures', { subject: button.dataset.subject }));
   });
 }

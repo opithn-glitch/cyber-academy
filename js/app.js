@@ -61,7 +61,7 @@ function renderRoute({ preserveScroll = false } = {}) {
   const scrollY = window.scrollY;
   try {
     if (route === 'home') renderHome(view);
-    else if (route === 'lectures') renderLibrary(view, { root: 'lectures', path: params.path || '' });
+    else if (route === 'lectures') renderLibrary(view, { root: 'lectures', subject: params.subject || params.path || '' });
     else if (route === 'tools') renderLibrary(view, { root: 'tools', path: params.path || '' });
     else if (route === 'assistant') renderAssistant(view);
     else if (route === 'videos') renderVideos(view);
