@@ -10,7 +10,7 @@ import {
   copyText, relTime, truncate, sleep
 } from './utils.js';
 import { openModal, confirmDialog } from './ui.js';
-import { hasApiKey, sendChat, demoReply, geminiErrorMessage } from './gemini.js';
+import { hasApiKey, aiAvailable, freeFallbackEnabled, sendChat, demoReply, geminiErrorMessage } from './gemini.js';
 
 let activeConversationId = null;
 let draft = '';
@@ -35,6 +35,12 @@ function historyListHtml(conversations, activeId) {
         <button class="icon-btn history-delete" type="button" data-delete-history="${escapeAttr(conversation.id)}" aria-label="${escapeAttr(t('assistant.deleteConversation'))}" title="${escapeAttr(t('assistant.deleteConversation'))}">${icon('i-trash')}</button>
       </div>`;
   }).join('');
+}
+
+function connectionInfo() {
+  if (hasApiKey()) return { online: true, labelKey: 'assistant.connectedBadge', icon: 'i-check' };
+  if (freeFallbackEnabled()) return { online: true, labelKey: 'assistant.freeBadge', icon: 'i-check' };
+  return { online: false, labelKey: 'assistant.demoBadge', icon: 'i-key' };
 }
 
 export function renderAssistant(view) {
@@ -67,6 +73,7 @@ export function renderAssistant(view) {
       <span>${escapeHtml(t(prompt.labelKey))}</span>
       ${icon('i-arrow-right', 'quick-arrow')}
     </button>`).join('');
+  const connection = connectionInfo();
 
   view.innerHTML = `
     <section class="screen assistant-screen">
@@ -99,9 +106,9 @@ export function renderAssistant(view) {
               <button class="mode-chip ${state.settings.assistantMode === 'cyber' ? 'active' : ''}" type="button" data-mode="cyber">${icon('i-shield')}<span>${escapeHtml(t('assistant.modeCyber'))}</span></button>
             </div>
             <div class="assistant-connection">
-              <span class="connection-pill ${hasApiKey() ? 'online' : 'demo'}">
-                ${icon(hasApiKey() ? 'i-check' : 'i-key')}
-                <span>${escapeHtml(hasApiKey() ? t('assistant.connectedBadge') : t('assistant.demoBadge'))}</span>
+              <span class="connection-pill ${connection.online ? 'online' : 'demo'}">
+                ${icon(connection.icon)}
+                <span>${escapeHtml(t(connection.labelKey))}</span>
               </span>
             </div>
           </div>
@@ -119,6 +126,7 @@ export function renderAssistant(view) {
               </div>
             </form>
             <p class="composer-note">${icon('i-shield')}${escapeHtml(t('assistant.localSaveNote'))}</p>
+            <p class="composer-note free-privacy-note" ${connection.labelKey === 'assistant.freeBadge' ? '' : 'hidden'}>${icon('i-globe')}${escapeHtml(t('assistant.freePrivacyNote'))}</p>
           </div>
         </section>
       </div>
@@ -197,7 +205,7 @@ export function renderAssistant(view) {
       <article class="chat-msg msg-ai" data-msg="${index}">
         <span class="msg-avatar">${icon('i-ai')}</span>
         <div class="msg-content">
-          <div class="msg-meta">${escapeHtml(t('assistant.name'))}${message.demo ? ` · ${escapeHtml(t('assistant.demoBadge'))}` : ''} · ${escapeHtml(messageTime(message.ts))}</div>
+          <div class="msg-meta">${escapeHtml(t('assistant.name'))}${message.demo ? ` · ${escapeHtml(t('assistant.demoBadge'))}` : message.provider === 'free' ? ` · ${escapeHtml(t('assistant.freeLabel'))}` : ''} · ${escapeHtml(messageTime(message.ts))}</div>
           <div class="msg-bubble markdown-body">${renderMarkdown(message.text || '')}</div>
           <div class="msg-actions">
             <button class="btn btn-ghost btn-sm msg-copy" type="button">${icon('i-copy')}<span>${escapeHtml(t('assistant.copy'))}</span></button>
@@ -247,10 +255,12 @@ export function renderAssistant(view) {
   function updateConnectionStatus() {
     const pill = view.querySelector('.connection-pill');
     if (!pill) return;
-    const online = hasApiKey();
-    pill.classList.toggle('online', online);
-    pill.classList.toggle('demo', !online);
-    pill.innerHTML = `${icon(online ? 'i-check' : 'i-key')}<span>${escapeHtml(online ? t('assistant.connectedBadge') : t('assistant.demoBadge'))}</span>`;
+    const connection = connectionInfo();
+    pill.classList.toggle('online', connection.online);
+    pill.classList.toggle('demo', !connection.online);
+    pill.innerHTML = `${icon(connection.icon)}<span>${escapeHtml(t(connection.labelKey))}</span>`;
+    const privacyNote = view.querySelector('.free-privacy-note');
+    if (privacyNote) privacyNote.hidden = connection.labelKey !== 'assistant.freeBadge';
   }
 
   function bindWelcome() {
@@ -347,7 +357,14 @@ export function renderAssistant(view) {
     try {
       const reply = await sendChat(conversation.messages, { signal: controller.signal });
       if (token !== requestToken) return;
-      conversation.messages.push({ role: 'assistant', text: reply, ts: Date.now() });
+      const notice = reply.fallbackReason === 'invalid_key' ? t('assistant.invalidKeyFallback') : '';
+      conversation.messages.push({
+        role: 'assistant',
+        text: notice ? `${notice}\n\n${reply.text}` : reply.text,
+        provider: reply.provider,
+        fallbackReason: reply.fallbackReason || '',
+        ts: Date.now()
+      });
       saveConversation(conversation);
       busy = false;
       controller = null;
@@ -419,7 +436,7 @@ export function renderAssistant(view) {
     const token = requestToken;
     renderChat();
     renderHistory();
-    if (!hasApiKey()) {
+    if (!aiAvailable()) {
       scheduleDemoReply(conversation, text, token);
       return;
     }
@@ -442,7 +459,7 @@ export function renderAssistant(view) {
     const token = requestToken;
     renderChat();
     renderHistory();
-    if (!hasApiKey()) {
+    if (!aiAvailable()) {
       scheduleDemoReply(conversation, lastUser.text || '', token);
       return;
     }

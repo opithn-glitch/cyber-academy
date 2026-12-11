@@ -4,8 +4,15 @@ import { GEMINI_API_BASE, AI_STYLES, AI_LENGTHS, AI_LANGUAGES, MODEL_DEFAULT } f
 import { t, getLang } from './i18n.js';
 import { fetchTimeout } from './utils.js';
 
-const FALLBACK_MODELS = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+const FALLBACK_MODELS = ['gemini-3.6-flash', 'gemini-3.1-flash-lite', 'gemini-2.5-flash-lite'];
 const MAX_TEXT_CHARS = 120000;
+
+/* Free fallback provider (no key required) used when no valid Gemini key is
+   available. It uses the OpenAI-compatible Pollinations endpoint, so prompts
+   are sent to that public service only while the fallback is enabled. */
+const FREE_FALLBACK_URL = 'https://text.pollinations.ai/openai';
+const FREE_FALLBACK_MODEL = 'openai-fast';
+const FREE_FALLBACK_TIMEOUT_MS = 120000;
 
 export class NoApiKeyError extends Error {
   constructor() {
@@ -71,6 +78,16 @@ export function configuredApiKey() {
 
 export function hasApiKey() {
   return activeKeys().length > 0;
+}
+
+export function freeFallbackEnabled() {
+  return localConfig().freeFallback !== false;
+}
+
+/* True when at least one AI route can answer: Gemini with a key, or the free
+   fallback. The UI should use this instead of hasApiKey() for gating. */
+export function aiAvailable() {
+  return hasApiKey() || freeFallbackEnabled();
 }
 
 export function currentModel() {
@@ -160,7 +177,7 @@ function mapError(status, data, rawMessage) {
 function cleanContents(messages) {
   const contents = [];
   for (const message of messages || []) {
-    if (!message || !message.text || message.error) continue;
+    if (!message || !message.text || message.error || message.demo) continue;
     const role = message.role === 'assistant' || message.role === 'model' ? 'model' : 'user';
     const text = String(message.text).trim();
     if (!text) continue;
@@ -274,36 +291,131 @@ export async function callGemini(options) {
   throw lastError || new GeminiError('generic');
 }
 
+function freeModel() {
+  const name = String(localConfig().freeModel || FREE_FALLBACK_MODEL)
+    .replace(/^models\//, '')
+    .trim();
+  return name || FREE_FALLBACK_MODEL;
+}
+
+function openAiMessages(systemInstruction, contents) {
+  const messages = [];
+  if (systemInstruction) messages.push({ role: 'system', content: String(systemInstruction) });
+  for (const item of contents || []) {
+    const text = (item?.parts || [])
+      .map((part) => (typeof part?.text === 'string' ? part.text : ''))
+      .filter(Boolean)
+      .join('\n\n')
+      .trim();
+    if (text) messages.push({ role: item.role === 'model' ? 'assistant' : 'user', content: text });
+  }
+  return messages;
+}
+
+function canUseFreeFallback(error) {
+  if (!freeFallbackEnabled()) return false;
+  return ['no_key', 'invalid_key', 'quota', 'unavailable', 'network', 'model_not_found', 'empty'].includes(error?.code);
+}
+
+async function requestFree({ contents, systemInstruction, maxOutputTokens, signal, temperature = 0.7 }) {
+  const messages = openAiMessages(systemInstruction, contents);
+  if (!messages.some((message) => message.role !== 'system')) throw new GeminiError('bad_request');
+  let response;
+  try {
+    response = await fetchTimeout(FREE_FALLBACK_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: freeModel(),
+        messages,
+        temperature: Math.min(1.1, Math.max(0, temperature)),
+        max_tokens: Math.max(256, Number(maxOutputTokens) || 1400),
+        referrer: 'cyber-academy'
+      }),
+      signal
+    }, FREE_FALLBACK_TIMEOUT_MS);
+  } catch (error) {
+    if (error?.name === 'AbortError') throw new GeminiError('aborted', 'aborted');
+    throw new GeminiError('free_unavailable', error?.message || '');
+  }
+  const raw = await response.text();
+  let data = null;
+  try { data = raw ? JSON.parse(raw) : null; } catch { data = null; }
+  if (!response.ok) {
+    const message = String(data?.error?.message || raw || '').trim();
+    if (response.status === 429) throw new GeminiError('quota', message || 'free quota', 429);
+    throw new GeminiError('free_unavailable', message || `HTTP ${response.status}`, response.status);
+  }
+  const text = String(data?.choices?.[0]?.message?.content || '').trim();
+  if (!text) throw new GeminiError('empty', 'empty free response');
+  return text;
+}
+
 export async function sendChat(messages, options = {}) {
-  if (!hasApiKey()) throw new NoApiKeyError();
   const contents = cleanContents(messages);
   if (!contents.length) throw new GeminiError('bad_request');
-  return callGemini({
+  let fallbackReason = '';
+  if (hasApiKey()) {
+    try {
+      const text = await callGemini({
+        contents,
+        systemInstruction: buildSystemPrompt(),
+        maxOutputTokens: lengthInfo().maxTokens,
+        signal: options.signal,
+        temperature: 0.65
+      });
+      return { text, provider: 'gemini' };
+    } catch (error) {
+      if (!canUseFreeFallback(error)) throw error;
+      fallbackReason = error?.code || 'generic';
+    }
+  } else if (!freeFallbackEnabled()) {
+    throw new NoApiKeyError();
+  }
+  const text = await requestFree({
     contents,
     systemInstruction: buildSystemPrompt(),
     maxOutputTokens: lengthInfo().maxTokens,
     signal: options.signal,
     temperature: 0.65
   });
+  return { text, provider: 'free', fallbackReason };
 }
 
 export async function analyzeContent({ text = '', image = null, fileName = '', option = null, signal = null }) {
-  if (!hasApiKey()) throw new NoApiKeyError();
   const cleanText = String(text || '').slice(0, MAX_TEXT_CHARS);
   const truncated = String(text || '').length > MAX_TEXT_CHARS;
-  const parts = [{ text: buildAnalysisPrompt({ fileName, option, hasImage: Boolean(image), text: cleanText }) }];
+  const prompt = buildAnalysisPrompt({ fileName, option, hasImage: Boolean(image), text: cleanText });
+  const parts = [{ text: prompt }];
   if (image?.data && image?.mimeType) {
     parts.push({ inline_data: { mime_type: image.mimeType, data: image.data } });
   }
   const maxTokens = ['detailed', 'terms', 'qa'].includes(option?.id) ? 4096 : option?.id === 'quiz' ? 3200 : 2400;
-  const result = await callGemini({
-    contents: [{ role: 'user', parts }],
+  if (hasApiKey()) {
+    try {
+      const result = await callGemini({
+        contents: [{ role: 'user', parts }],
+        systemInstruction: buildSystemPrompt(),
+        maxOutputTokens: maxTokens,
+        signal,
+        temperature: 0.5
+      });
+      return { text: result, truncated, provider: 'gemini' };
+    } catch (error) {
+      if (image || !canUseFreeFallback(error)) throw error;
+    }
+  } else {
+    if (image) throw new GeminiError('no_vision', 'image analysis requires a Gemini key');
+    if (!freeFallbackEnabled()) throw new NoApiKeyError();
+  }
+  const result = await requestFree({
+    contents: [{ role: 'user', parts: [{ text: prompt }] }],
     systemInstruction: buildSystemPrompt(),
     maxOutputTokens: maxTokens,
     signal,
     temperature: 0.5
   });
-  return { text: result, truncated };
+  return { text: result, truncated, provider: 'free' };
 }
 
 export function geminiErrorMessage(error) {
@@ -315,6 +427,8 @@ export function geminiErrorMessage(error) {
   if (code === 'invalid_key') return t('assistant.errorInvalidKey');
   if (code === 'model_not_found') return `${t('analysis.apiError')} (model)`;
   if (code === 'empty') return t('assistant.errorEmpty');
+  if (code === 'no_vision') return t('assistant.errorNoVision');
+  if (code === 'free_unavailable') return t('assistant.errorFree');
   if (code === 'aborted') return '';
   return t('assistant.errorGeneric');
 }

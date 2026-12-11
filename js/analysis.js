@@ -11,7 +11,7 @@ import {
 import { openModal } from './ui.js';
 import { extractTextFromItem, FileExtractError } from './file-tools.js';
 import { fileRawUrl } from './github.js';
-import { hasApiKey, analyzeContent, geminiErrorMessage } from './gemini.js';
+import { aiAvailable, analyzeContent, geminiErrorMessage } from './gemini.js';
 import { navigate } from './nav.js';
 
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024;
@@ -281,7 +281,7 @@ export function openAnalysisForItem(item, options = {}) {
         clearTimeout(extractionTimer);
       }
       if (disposed) return;
-      if (!hasApiKey()) {
+      if (!aiAvailable()) {
         showLocalPreview(result);
         return;
       }
@@ -299,11 +299,11 @@ export function openAnalysisForItem(item, options = {}) {
           signal: controller.signal
         });
       } catch (error) {
-        if (error?.code === 'invalid_key' && result) {
+        if ((error?.code === 'invalid_key' || error?.code === 'no_vision') && result) {
           showLocalPreview(result);
           const note = document.createElement('p');
           note.className = 'analysis-truncated';
-          note.textContent = t('assistant.invalidKeyDemo');
+          note.textContent = error.code === 'no_vision' ? t('assistant.errorNoVision') : t('assistant.invalidKeyDemo');
           els.localContent.prepend(note);
           return;
         }
