@@ -519,6 +519,12 @@ export async function openPdfViewer(options = {}) {
       pdfCtx.fillStyle = '#ffffff';
       pdfCtx.fillRect(0, 0, baseW, baseH);
       pdfCtx.restore();
+      // Canvas 2D inherits direction from the page. The app is RTL, but PDF
+      // pages are coordinate-based LTR surfaces; without this, glyphs can be
+      // reordered or offset for both Arabic and English PDFs.
+      pdfCtx.direction = 'ltr';
+      pdfCtx.textAlign = 'left';
+      pdfCtx.textBaseline = 'alphabetic';
       currentStroke = null;
       eraseChanged = false;
       renderTask = page.render({ canvasContext: pdfCtx, viewport });
@@ -874,7 +880,7 @@ export async function openPdfViewer(options = {}) {
     const body = `
       <div class=\"pdf-note-editor\">
         <label class=\"field-label\" for=\"pdfNoteText\">${escapeHtml(t('pdf.text'))}</label>
-        <textarea id=\"pdfNoteText\" class=\"field-input pdf-note-input\" rows=\"4\" maxlength=\"2400\" placeholder=\"${escapeAttr(t('pdf.notePlaceholder'))}\"></textarea>
+        <textarea id=\"pdfNoteText\" class=\"field-input pdf-note-input\" rows=\"4\" maxlength=\"2400\" dir=\"auto\" placeholder=\"${escapeAttr(t('pdf.notePlaceholder'))}\"></textarea>
         <div class=\"field-label\">${escapeHtml(t('pdf.textSize'))}</div>
         <div class=\"pdf-size-chips\">${sizeButtons}</div>
         <p class=\"modal-note\">${escapeHtml(t('pdf.noteMoveHint'))}</p>

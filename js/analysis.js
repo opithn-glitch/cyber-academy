@@ -216,6 +216,7 @@ export function openAnalysisForItem(item, options = {}) {
     } else {
       const pre = document.createElement('pre');
       pre.className = 'analysis-text-preview';
+      pre.dir = 'auto';
       pre.textContent = truncate(result?.text || '', 12000);
       if (!pre.textContent.trim()) {
         const p = document.createElement('p');
@@ -288,13 +289,26 @@ export function openAnalysisForItem(item, options = {}) {
         throw new FileExtractError('empty_text');
       }
       setStatus(t('analysis.sending'));
-      const ai = await analyzeContent({
-        text: result.text || '',
-        image: result.image || null,
-        fileName: item.name || '',
-        option: selected,
-        signal: controller.signal
-      });
+      let ai;
+      try {
+        ai = await analyzeContent({
+          text: result.text || '',
+          image: result.image || null,
+          fileName: item.name || '',
+          option: selected,
+          signal: controller.signal
+        });
+      } catch (error) {
+        if (error?.code === 'invalid_key' && result) {
+          showLocalPreview(result);
+          const note = document.createElement('p');
+          note.className = 'analysis-truncated';
+          note.textContent = t('assistant.invalidKeyDemo');
+          els.localContent.prepend(note);
+          return;
+        }
+        throw error;
+      }
       if (disposed) return;
       showResult(ai.text, {
         extracted: result.text || '',

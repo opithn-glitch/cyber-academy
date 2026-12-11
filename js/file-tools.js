@@ -109,6 +109,172 @@ async function extractXlsx(zip) {
   return blocks.join('\n\n');
 }
 
+const PDF_ARABIC_RE = /[\u0590-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+const PDF_LATIN_RE = /[A-Za-z\u00C0-\u024F]/;
+const PDF_CONTROL_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F\u200B-\u200F\u202A-\u202E\u2066-\u2069]/g;
+const PDF_ARABIC_MARK_RE = /[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06DC\u06DF-\u06E8\u06EA-\u06ED\u0640]/g;
+
+function normalizePdfText(value) {
+  return String(value || '')
+    .normalize('NFKC')
+    .replace(/\u00A0/g, ' ')
+    .replace(PDF_CONTROL_RE, '')
+    .replace(PDF_ARABIC_MARK_RE, '');
+}
+
+function pdfItemHeight(item) {
+  const height = Number(item?.height);
+  if (Number.isFinite(height) && height > 0) return height;
+  const t = item?.transform;
+  const measured = Array.isArray(t) ? Math.hypot(t[2] || 0, t[3] || 0) : 0;
+  return measured > 0 ? measured : 10;
+}
+
+function pdfItemWidth(item) {
+  const width = Number(item?.width);
+  if (Number.isFinite(width) && width > 0) return width;
+  return Math.max(1, pdfItemHeight(item) * 0.5);
+}
+
+function pdfLineDirection(items) {
+  let arabic = 0;
+  let latin = 0;
+  for (const item of items) {
+    const text = normalizePdfText(item.str);
+    arabic += (text.match(PDF_ARABIC_RE) || []).length;
+    latin += (text.match(PDF_LATIN_RE) || []).length;
+  }
+  if (arabic || latin) return arabic >= latin ? 'rtl' : 'ltr';
+  for (const item of items) {
+    if (item.dir === 'rtl' || item.dir === 'ltr') return item.dir;
+  }
+  return 'ltr';
+}
+
+function pdfDedupeItems(items) {
+  const kept = [];
+  for (const item of items) {
+    const x = item.transform[4];
+    const y = item.transform[5];
+    const text = normalizePdfText(item.str);
+    const width = pdfItemWidth(item);
+    const duplicate = kept.some((prev) => Math.abs(prev.transform[4] - x) <= 0.55
+      && Math.abs(prev.transform[5] - y) <= 0.55
+      && normalizePdfText(prev.str) === text
+      && Math.abs(pdfItemWidth(prev) - width) <= 0.55);
+    if (!duplicate) kept.push(item);
+  }
+  return kept;
+}
+
+function pdfJoinRun(items, dir) {
+  const fontSize = Math.max(...items.map(pdfItemHeight), 1);
+  const sorted = [...items].sort((a, b) => {
+    const ax = a.transform[4];
+    const bx = b.transform[4];
+    if (Math.abs(ax - bx) > 0.01) return dir === 'rtl' ? bx - ax : ax - bx;
+    return pdfItemWidth(b) - pdfItemWidth(a);
+  });
+  let out = '';
+  let prev = null;
+  for (const item of sorted) {
+    const text = normalizePdfText(item.str);
+    if (!text) continue;
+    // Narrow spaces are PDF.js artefacts inside Arabic words; real word
+    // boundaries carry a wider space item (or a wider gap below).
+    if (dir === 'rtl' && !text.trim() && pdfItemWidth(item) <= fontSize * 0.2) continue;
+    if (prev) {
+      const gap = dir === 'rtl'
+        ? prev.transform[4] - (item.transform[4] + pdfItemWidth(item))
+        : item.transform[4] - (prev.transform[4] + pdfItemWidth(prev));
+      if (gap > Math.max(3, fontSize * 0.8) && !/\s$/.test(out) && !/^\s/.test(text)) out += ' ';
+    }
+    out += text;
+    prev = item;
+  }
+  return out.replace(/\s+/g, ' ').trim();
+}
+
+function pdfBuildLine(items, dir) {
+  const visual = [...items].sort((a, b) => a.transform[4] - b.transform[4]);
+  const runs = [];
+  let current = null;
+  for (const item of visual) {
+    const text = normalizePdfText(item.str);
+    if (!text) continue;
+    if (!text.trim()) {
+      if (current) current.items.push(item);
+      else if (runs.length) runs[runs.length - 1].items.push(item);
+      continue;
+    }
+    const itemDir = item.dir === 'rtl' || PDF_ARABIC_RE.test(text) ? 'rtl' : 'ltr';
+    if (!current || current.dir !== itemDir) {
+      current = { dir: itemDir, items: [item] };
+      runs.push(current);
+    } else {
+      current.items.push(item);
+    }
+  }
+  for (const run of runs) {
+    run.text = pdfJoinRun(run.items, run.dir);
+    const xs = run.items.map((item) => item.transform[4]);
+    run.minX = Math.min(...xs);
+    run.maxX = Math.max(...run.items.map((item) => item.transform[4] + pdfItemWidth(item)));
+  }
+  const ordered = runs.filter((run) => run.text).sort((a, b) => dir === 'rtl'
+    ? b.minX - a.minX
+    : a.minX - b.minX);
+  const fontSize = Math.max(...items.map(pdfItemHeight), 1);
+  let out = '';
+  let prev = null;
+  for (const run of ordered) {
+    if (prev) {
+      const gap = dir === 'rtl' ? prev.minX - run.maxX : run.minX - prev.maxX;
+      if (gap > Math.max(3, fontSize * 0.8) && !/\s$/.test(out) && !/^\s/.test(run.text)) out += ' ';
+    }
+    out += run.text;
+    prev = run;
+  }
+  return out.replace(/\s+/g, ' ').trim();
+}
+
+function pdfPageText(content) {
+  const items = (content?.items || []).filter((item) => item
+    && typeof item.str === 'string'
+    && item.str.length > 0
+    && Array.isArray(item.transform));
+  if (!items.length) return '';
+  const heights = items.map(pdfItemHeight).filter((height) => height > 0).sort((a, b) => a - b);
+  const medianHeight = heights[Math.floor(heights.length / 2)] || 10;
+  const tolerance = Math.max(1.5, medianHeight * 0.35);
+  const sorted = [...items].sort((a, b) => b.transform[5] - a.transform[5]);
+  const lines = [];
+  for (const item of sorted) {
+    const y = item.transform[5];
+    let line = lines[lines.length - 1];
+    if (!line || Math.abs(line.y - y) > tolerance) {
+      line = { y, items: [] };
+      lines.push(line);
+    }
+    line.items.push(item);
+    line.y = (line.y * (line.items.length - 1) + y) / line.items.length;
+  }
+  const out = [];
+  let prevY = null;
+  let prevHeight = medianHeight;
+  for (const line of lines) {
+    const lineItems = pdfDedupeItems(line.items);
+    const dir = pdfLineDirection(lineItems);
+    const text = pdfBuildLine(lineItems, dir);
+    if (!text) continue;
+    if (prevY !== null && prevY - line.y > Math.max(prevHeight, medianHeight) * 1.75) out.push('');
+    out.push(text);
+    prevY = line.y;
+    prevHeight = Math.max(...lineItems.map(pdfItemHeight));
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
 export async function extractPdfText(arrayBuffer, { maxPages = MAX_PDF_PAGES, onPage = null } = {}) {
   const pdfjs = ensurePdfRuntime();
   let pdf;
@@ -127,18 +293,7 @@ export async function extractPdfText(arrayBuffer, { maxPages = MAX_PDF_PAGES, on
     try {
       const page = await pdf.getPage(pageNumber);
       const content = await page.getTextContent();
-      let pageText = '';
-      let lastY = null;
-      for (const item of content.items) {
-        if (!item || typeof item.str !== 'string') continue;
-        const y = item.transform?.[5];
-        if (lastY !== null && y !== undefined && Math.abs(y - lastY) > 2) pageText += '\n';
-        pageText += item.str;
-        if (item.hasEOL) pageText += '\n';
-        else if (!item.str.endsWith(' ')) pageText += ' ';
-        lastY = y;
-      }
-      pageText = pageText.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+      const pageText = pdfPageText(content);
       if (pageText) blocks.push(`--- Page ${pageNumber} ---\n${pageText}`);
       chars += pageText.length;
       if (onPage) onPage(pageNumber, pdf.numPages);

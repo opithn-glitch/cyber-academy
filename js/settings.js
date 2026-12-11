@@ -2,7 +2,7 @@
 import { t } from './i18n.js';
 import {
   PALETTES, AI_STYLES, AI_LENGTHS, AI_LANGUAGES,
-  SOCIAL_LINKS, GITHUB_PROFILE, APP_VERSION
+  SOCIAL_LINKS, APP_VERSION
 } from './data.js';
 import {
   state, saveSettings
@@ -100,9 +100,6 @@ export function openSettings() {
             <button class="social-card" type="button" data-social="${escapeAttr(link.url)}" data-social-id="${link.id}">
               <span>${icon(link.icon)}</span><strong>${escapeHtml(t(link.labelKey))}</strong>${icon('i-external', 'social-external')}
             </button>`).join('')}
-          <button class="social-card" type="button" data-social="${escapeAttr(GITHUB_PROFILE)}" data-social-id="github">
-            <span>${icon('i-github')}</span><strong>${escapeHtml(t('settings.socialGithub'))}</strong>${icon('i-external', 'social-external')}
-          </button>
         </div>
       </section>
 

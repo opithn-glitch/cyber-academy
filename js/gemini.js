@@ -25,17 +25,52 @@ export class GeminiError extends Error {
   }
 }
 
+/* Key pool: rejected keys stay out for the session, quota-limited keys cool
+   down briefly, and every request falls through to the next available key. */
+const rejectedKeys = new Set();
+const keyCooldowns = new Map();
+const QUOTA_COOLDOWN_MS = 60_000;
+
 function localConfig() {
   const config = window.CYBER_LOCAL_CONFIG;
   return config && typeof config === 'object' ? config : {};
 }
 
+function parseKeys(value) {
+  if (Array.isArray(value)) return value.flatMap((entry) => parseKeys(entry));
+  if (typeof value !== 'string') return [];
+  return value.split(/[\s,;]+/).map((key) => key.trim()).filter(Boolean);
+}
+
+function configuredKeys() {
+  const local = localConfig();
+  return [...new Set([
+    ...parseKeys(local.geminiApiKeys),
+    ...parseKeys(local.geminiApiKey),
+    ...parseKeys(state.settings.apiKeys),
+    ...parseKeys(state.settings.apiKey)
+  ])];
+}
+
+function activeKeys() {
+  return configuredKeys().filter((key) => !rejectedKeys.has(key));
+}
+
+function availableKeys() {
+  const now = Date.now();
+  return activeKeys().filter((key) => (keyCooldowns.get(key) || 0) <= now);
+}
+
+function coolDownKey(key) {
+  keyCooldowns.set(key, Date.now() + QUOTA_COOLDOWN_MS);
+}
+
 export function configuredApiKey() {
-  return String(localConfig().geminiApiKey || '').trim();
+  return activeKeys()[0] || '';
 }
 
 export function hasApiKey() {
-  return Boolean(configuredApiKey());
+  return activeKeys().length > 0;
 }
 
 export function currentModel() {
@@ -102,7 +137,7 @@ export function buildAnalysisPrompt({ fileName, option, hasImage, text }) {
 
 function mapError(status, data, rawMessage) {
   const apiMessage = String(data?.error?.message || rawMessage || '').trim();
-  if (status === 400 && /API key not valid|invalid api key/i.test(apiMessage)) {
+  if (status === 400 && /api key (?:not valid|expired|invalid|disabled)|invalid api key/i.test(apiMessage)) {
     return new GeminiError('invalid_key', apiMessage, status);
   }
   if (status === 401 || status === 403) {
@@ -140,9 +175,7 @@ function cleanContents(messages) {
   return contents.slice(-24);
 }
 
-async function requestOnce({ model, contents, systemInstruction, maxOutputTokens, signal, temperature = 0.7 }) {
-  const key = configuredApiKey();
-  if (!key) throw new NoApiKeyError();
+async function requestWithKey(key, { model, contents, systemInstruction, maxOutputTokens, signal, temperature = 0.7 }) {
   const endpoint = `${GEMINI_API_BASE}${encodeURIComponent(model)}:generateContent`;
   let response;
   try {
@@ -184,6 +217,46 @@ async function requestOnce({ model, contents, systemInstruction, maxOutputTokens
     : '';
   if (!text) throw new GeminiError('empty', data?.error?.message || 'empty response');
   return text;
+}
+
+async function requestOnce(options) {
+  const active = activeKeys();
+  if (!active.length) throw new NoApiKeyError();
+  const keys = availableKeys();
+  if (!keys.length) {
+    throw new GeminiError('quota', 'All configured keys are temporarily cooling down.', 429);
+  }
+  let lastError = null;
+  let modelError = null;
+  for (const key of keys) {
+    try {
+      return await requestWithKey(key, options);
+    } catch (error) {
+      lastError = error;
+      if (error?.code === 'invalid_key') {
+        rejectedKeys.add(key);
+        continue;
+      }
+      if (error?.code === 'quota') {
+        coolDownKey(key);
+        continue;
+      }
+      if (error?.code === 'unavailable') {
+        continue;
+      }
+      if (error?.code === 'model_not_found') {
+        if (!modelError) modelError = error;
+        continue;
+      }
+      throw error;
+    }
+  }
+  if (modelError) throw modelError;
+  if (!availableKeys().length) {
+    if (!activeKeys().length && lastError) throw lastError;
+    throw new GeminiError('quota', 'All configured keys are temporarily cooling down.', 429);
+  }
+  throw lastError || new NoApiKeyError();
 }
 
 export async function callGemini(options) {

@@ -13,6 +13,7 @@ import { renderVideos } from './videos.js';
 import { renderMemories } from './memories.js';
 import { openSettings } from './settings.js';
 import { openLocalFilePicker } from './files.js';
+import { guardSite } from './password-gate.js';
 
 const view = document.getElementById('view');
 
@@ -137,4 +138,12 @@ function init() {
   }
 }
 
-init();
+async function boot() {
+  loadSettings();
+  applyAppearance(state.settings);
+  applyTranslations(document);
+  await guardSite();
+  init();
+}
+
+boot();

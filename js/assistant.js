@@ -238,9 +238,19 @@ export function renderAssistant(view) {
         button.addEventListener('click', () => retryConversation(conversation));
       });
     }
+    updateConnectionStatus();
     bindWelcome();
     updateComposer();
     scrollToBottom(true);
+  }
+
+  function updateConnectionStatus() {
+    const pill = view.querySelector('.connection-pill');
+    if (!pill) return;
+    const online = hasApiKey();
+    pill.classList.toggle('online', online);
+    pill.classList.toggle('demo', !online);
+    pill.innerHTML = `${icon(online ? 'i-check' : 'i-key')}<span>${escapeHtml(online ? t('assistant.connectedBadge') : t('assistant.demoBadge'))}</span>`;
   }
 
   function bindWelcome() {
@@ -349,6 +359,11 @@ export function renderAssistant(view) {
         controller = null;
         return;
       }
+      if (error?.code === 'invalid_key') {
+        const lastUser = [...conversation.messages].reverse().find((message) => message.role === 'user' && !message.error);
+        scheduleDemoReply(conversation, lastUser?.text || '', token, t('assistant.invalidKeyDemo'));
+        return;
+      }
       const message = geminiErrorMessage(error) || t('assistant.errorGeneric');
       conversation.messages.push({
         role: 'assistant',
@@ -365,10 +380,16 @@ export function renderAssistant(view) {
     }
   }
 
-  function scheduleDemoReply(conversation, prompt, token) {
+  function scheduleDemoReply(conversation, prompt, token, notice = '') {
     const timer = setTimeout(() => {
       if (token !== requestToken) return;
-      conversation.messages.push({ role: 'assistant', text: demoReply(prompt), demo: true, ts: Date.now() });
+      const reply = demoReply(prompt);
+      conversation.messages.push({
+        role: 'assistant',
+        text: notice ? `${notice}\n\n${reply}` : reply,
+        demo: true,
+        ts: Date.now()
+      });
       saveConversation(conversation);
       busy = false;
       controller = null;

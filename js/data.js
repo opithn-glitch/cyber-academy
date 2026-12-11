@@ -203,8 +203,6 @@ export const SOCIAL_LINKS = [
   { id: 'whatsapp', labelKey: 'settings.socialWhatsapp', icon: 'i-whatsapp', url: 'https://wa.me/x2w2m?s=t' }
 ];
 
-export const GITHUB_PROFILE = 'https://github.com/opithn-glitch';
-
 export const QUICK_PROMPTS = [
   { id: 'summary', labelKey: 'assistant.quickSummary', promptKey: 'assistant.quickSummaryPrompt', icon: 'i-file-text' },
   { id: 'explain', labelKey: 'assistant.quickExplain', promptKey: 'assistant.quickExplainPrompt', icon: 'i-ai' },
