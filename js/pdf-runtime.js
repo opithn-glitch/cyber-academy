@@ -1,10 +1,16 @@
 /* إعداد PDF.js المشترك بين العارض واستخراج النصوص. */
 let configured = false;
 
+function pdfAssetUrl(path) {
+  // Relative to this module, so PDF.js assets keep working under any site
+  // subpath (local preview, GitHub Pages, or a custom domain).
+  return new URL(`../vendor/${path}`, import.meta.url).href;
+}
+
 export function ensurePdfRuntime() {
   if (!window.pdfjsLib) throw new Error('PDF.js is unavailable');
   if (!configured) {
-    window.pdfjsLib.GlobalWorkerOptions.workerSrc = new URL('vendor/pdf.worker.min.js', document.baseURI).href;
+    window.pdfjsLib.GlobalWorkerOptions.workerSrc = pdfAssetUrl('pdf.worker.min.js');
     configured = true;
   }
   return window.pdfjsLib;
@@ -13,9 +19,9 @@ export function ensurePdfRuntime() {
 export function pdfDocumentOptions(data) {
   return {
     data,
-    cMapUrl: new URL('vendor/cmaps/', document.baseURI).href,
+    cMapUrl: pdfAssetUrl('cmaps/'),
     cMapPacked: true,
-    standardFontDataUrl: new URL('vendor/standard_fonts/', document.baseURI).href,
+    standardFontDataUrl: pdfAssetUrl('standard_fonts/'),
     isEvalSupported: false,
     useSystemFonts: true
   };
