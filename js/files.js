@@ -185,14 +185,8 @@ export function openFileActions(item) {
     icon: 'i-share',
     onClick: () => shareItem(item)
   });
-  actions.push({
-    label: t('file.info'),
-    icon: 'i-info',
-    onClick: () => openFileInfo(item)
-  });
   openActionSheet({
     title: item.name,
-    subtitle: `${labelForKind(kind)}${item.size ? ` · ${formatBytes(item.size)}` : ''}`,
     iconName: info.icon,
     actions
   });

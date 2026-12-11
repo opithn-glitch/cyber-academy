@@ -4,8 +4,8 @@ import {
   fetchContents, fetchTree, searchAll, repoIsConfigured, GithubError
 } from './github.js';
 import {
-  icon, escapeHtml, escapeAttr, showToast, formatBytes, fileKind, kindInfo,
-  labelForKind, normalizePath, joinPath, parentPath, debounce
+  icon, escapeHtml, escapeAttr, showToast, fileKind, kindInfo,
+  normalizePath, joinPath, parentPath, debounce
 } from './utils.js';
 import { openItem, openFileActions, openLocalFilePicker, handleLocalFile } from './files.js';
 import { navigate } from './nav.js';
@@ -217,13 +217,6 @@ export function renderLibrary(view, options = {}) {
     }
   }
 
-  function fileMeta(item) {
-    const kind = fileKind(item.name || item.path || '');
-    const pieces = [labelForKind(kind)];
-    if (item.size) pieces.push(formatBytes(item.size));
-    return pieces.join(' · ');
-  }
-
   function rowHtml(item, { search = false, showSubject = false } = {}) {
     const isDir = item.type === 'dir' || item.type === 'tree';
     if (isDir) {
@@ -246,7 +239,7 @@ export function renderLibrary(view, options = {}) {
         <span class="row-icon tone-${escapeAttr(info.tone)}">${icon(info.icon)}</span>
         <span class="row-copy">
           <strong>${escapeHtml(item.name)}</strong>
-          <small>${escapeHtml(fileMeta(item))}${tag}</small>
+          ${tag ? `<small>${tag}</small>` : ''}
         </span>
         <button class="icon-btn row-more" type="button" data-more="${escapeAttr(item.path)}" aria-label="${escapeAttr(t('file.actions'))}" title="${escapeAttr(t('common.more'))}">${icon('i-more')}</button>
       </div>`;
