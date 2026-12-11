@@ -1,0 +1,17 @@
+# OS and editor noise
+.DS_Store
+Thumbs.db
+*.swp
+
+# Local logs and environment secrets
+*.log
+.env
+.env.*
+*.pem
+*.key
+
+# Local-only AI configuration (contains a private key; never commit or deploy)
+js/local-config.js
+
+# Package tooling (the site itself has no build step)
+node_modules/

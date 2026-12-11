@@ -1,0 +1,53 @@
+{
+  "name": "سايبر أكاديمي — Cyber Academy",
+  "short_name": "سايبر أكاديمي",
+  "description": "منصة تعليمية متكاملة لطلاب الأمن السيبراني — محاضرات، مساعد ذكي، فيديوهات وأدوات.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#101318",
+  "theme_color": "#101318",
+  "categories": ["education", "productivity"],
+  "icons": [
+    {
+      "src": "assets/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "assets/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "assets/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "المحاضرات",
+      "short_name": "المحاضرات",
+      "url": "./#lectures",
+      "icons": [{ "src": "assets/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "المساعد الذكي",
+      "short_name": "المساعد",
+      "url": "./#assistant",
+      "icons": [{ "src": "assets/icon-192.png", "sizes": "192x192" }]
+    },
+    {
+      "name": "ذكريات الطلاب",
+      "short_name": "الذكريات",
+      "url": "./#memories",
+      "icons": [{ "src": "assets/icon-192.png", "sizes": "192x192" }]
+    }
+  ]
+}
