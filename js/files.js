@@ -121,7 +121,7 @@ export async function openItem(item, options = {}) {
     } catch (error) {
       loader.close();
       showToast(t('file.notPreviewable'), 'error');
-      return openFileInfo(item);
+      return;
     }
   }
   if (kind === 'docx' || kind === 'pptx' || kind === 'xlsx') {
@@ -139,16 +139,10 @@ export async function openItem(item, options = {}) {
     } catch {
       loader.close();
       showToast(t('file.previewUnavailable'), 'info');
-      return openFileInfo(item);
+      return;
     }
   }
-  if (kind === 'apk' || kind === 'exe') {
-    return openFileInfo(item);
-  }
-  if (kind === 'archive') {
-    return openFileInfo(item);
-  }
-  return openFileInfo(item);
+  showToast(t('file.notPreviewable'), 'info');
 }
 
 function isAnalyzable(kind) {
